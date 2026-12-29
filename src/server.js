@@ -121,7 +121,8 @@ function start(root, port = 4317) {
   };
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://x'), send = (code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
+    const t0 = Date.now(), url = new URL(req.url, 'http://x'), send = (code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
+    res.on('finish', () => { const ms = Date.now() - t0; if (ms > 1500) log.warn(`slow request ${req.method} ${url.pathname} ${ms}ms (status ${res.statusCode})`); });
     if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host || '')) return send(403, { error: 'bad host' });
     if (url.pathname === '/') return send(200, indexHtml(), 'text/html');
     const am = url.pathname.match(/^\/assets\/([\w-]+\.png)$/);

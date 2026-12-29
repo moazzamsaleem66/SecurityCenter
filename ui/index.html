@@ -538,7 +538,7 @@ function modal(title, fields, onOk) {
 $('modal').addEventListener('click', e => { if (e.target.id === 'modal') e.target.style.display = 'none'; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('modal').style.display = 'none'; closeDrawer(); } });
 $('foot').replaceChildren(`Service Station Transformation — © ${new Date().getFullYear()} Moazzam Saleem. All rights reserved. · `, h('a', { href: '/api/log?token=' + T, download: 'secscan-debug.log' }, 'Download debug log'));
-load().catch(e => toast(e.message, true));
+load().catch(e => { toast(e.message, true); $('view').replaceChildren(h('div', { class: 'card' }, h('b', {}, 'Could not load the dashboard'), h('div', { class: 'mut' }, e.message), h('div', { class: 'mut' }, 'Download the debug log (footer) and send it to the tool owner.'))); });
 </script>
 </body>
 </html>
