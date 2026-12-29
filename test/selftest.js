@@ -2,6 +2,7 @@
 // Self-check: builds a throwaway project with planted issues and asserts the whole lifecycle.
 // Run: node test/selftest.js        (fake secrets are assembled at runtime so no real-looking key is committed)
 const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
+process.env.SECSCAN_LOG = require('path').join(require('os').tmpdir(), 'secscan-selftest.log');   // keep test noise out of the real debug log
 const engine = require('../src/engine'), store = require('../src/store'), fix = require('../src/fix'), report = require('../src/report');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'secscan-'));

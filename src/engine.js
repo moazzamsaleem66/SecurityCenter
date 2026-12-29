@@ -8,6 +8,7 @@ const { scanDeps, isDepFile } = require('./deps');
 const external = require('./external');
 const ai = require('./ai');
 const store = require('./store');
+const log = require('./log');
 const { findSecrets, maskLine } = require('./secrets');
 
 const LABELS = { structure: 'Project structure', code: 'Source code', secrets: 'Secret detection', deps: 'Dependencies', network: 'Network security', android: 'Android configuration', ios: 'iOS configuration', flutter: 'Flutter security', config: 'Configuration', external: 'External tools', history: 'Git history', ai: 'AI contextual review' };
@@ -69,7 +70,7 @@ function gitHistory(root, known) {
 async function scan(root, opts = {}) {
   if (busy.has(root)) throw new Error('A scan is already running');
   busy.add(root);
-  try { store.maintain(root); } catch (e) { console.warn('[scan] history cleanup skipped:', e.message); }   // must never block or silently kill a scan
+  try { store.maintain(root); } catch (e) { console.warn('[scan] history cleanup skipped:', e.message); log.warn('history cleanup skipped:', e); }   // must never block or silently kill a scan
   const cfg = store.config(root), startedAt = now(), warnings = [], changedMode = opts.mode === 'changed';
   const keys = ['structure', 'code', 'secrets', 'deps', 'network', 'android', 'ios', 'flutter', 'config'];
   if (!changedMode && !opts.only && opts.external !== false && external.available().length) keys.push('external');
@@ -77,12 +78,13 @@ async function scan(root, opts = {}) {
   if (opts.ai) keys.push('ai');
   progress.state = 'scanning'; progress.error = null; progress.pct = 0; progress.current = '';
   progress.steps = keys.map(k => ({ key: k, label: LABELS[k], status: 'pending' }));
-  console.log(`[scan] ${root}`);   // terminal trace so a stuck step is easy to spot
-  const mark = (k, s) => { const st = progress.steps.find(x => x.key === k); st.status = s; progress.current = LABELS[k]; console.log(`[scan] ${LABELS[k]}: ${s}`); progress.pct = Math.round(progress.steps.filter(x => x.status === 'done' || x.status === 'failed').length / keys.length * 100); };
+  console.log(`[scan] ${root}`); log.info(`scan start: ${root} opts=${JSON.stringify({ mode: opts.mode, only: opts.only, gitHistory: !!opts.gitHistory, ai: !!opts.ai })}`);   // terminal trace so a stuck step is easy to spot
+  const mark = (k, s) => { const st = progress.steps.find(x => x.key === k); st.status = s; progress.current = LABELS[k]; const line = `[scan] ${LABELS[k]}: ${s}`; console.log(line); log.info(line); progress.pct = Math.round(progress.steps.filter(x => x.status === 'done' || x.status === 'failed').length / keys.length * 100); };
   try {
     const only = Array.isArray(opts.only) && opts.only.length ? opts.only : null;   // single file / pasted snippet
     const all = only ? only.map(rel => { const abs = path.join(root, rel), st = fs.statSync(abs); return { rel, abs, size: st.size, mtime: st.mtimeMs, binary: false, skipText: false }; }) : walk(root, cfg);
     const read = reader(), tech = detectTech(all), inGit = git.is(root);
+    log.info(`files=${all.length} tech=${tech.join(',')} git=${inGit}`);
     let files = all, partial = only ? new Set(only) : null;
     mark('structure', 'running');
     if (changedMode) {
@@ -104,14 +106,14 @@ async function scan(root, opts = {}) {
           raw.push(...await ai.reviewFiles(root, files, read, p, warnings));
         } else raw.push(...scanners.scanFiles([k], files, read, root, inGit));
         ran.add(k); mark(k, 'done');
-      } catch (e) { warnings.push(`${LABELS[k]} did not complete: ${e.message}`); mark(k, 'failed'); }
+      } catch (e) { warnings.push(`${LABELS[k]} did not complete: ${e.message}`); log.error(`step ${k} failed:`, e); mark(k, 'failed'); }
     }
     const db = store.open(root);
     const scanRec = store.reconcile(db, dedupe(raw), { ran, partial, only, mode: opts.label || (changedMode ? 'changed' : 'full'), branch: git.branch(root), tech, warnings, startedAt });
     store.save(root, db);
-    progress.state = 'completed'; progress.pct = 100;
+    progress.state = 'completed'; progress.pct = 100; log.info(`scan done: ${scanRec.total} active findings, score ${scanRec.score}, warnings: ${JSON.stringify(warnings)}`);
     return scanRec;
-  } catch (e) { progress.state = 'failed'; progress.error = e.message; console.error('[scan] failed:', e.stack || e.message); throw e; }
+  } catch (e) { progress.state = 'failed'; progress.error = e.message; console.error('[scan] failed:', e.stack || e.message); log.error('scan failed:', e); throw e; }
   finally { busy.delete(root); }
 }
 

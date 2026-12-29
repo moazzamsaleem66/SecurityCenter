@@ -6,7 +6,8 @@ const engine = require('./engine'), store = require('./store'), ai = require('./
 const { maskLine } = require('./secrets');
 
 const os = require('os');
-const { exec, shim } = require('./util');
+const { exec, shim, has } = require('./util');
+const log = require('./log');
 const LAST = path.join(os.homedir(), '.secscan-last.json');
 const recents = () => { try { return (JSON.parse(fs.readFileSync(LAST, 'utf8')).recent || []).filter(p => fs.existsSync(p)); } catch { return []; } };
 const remember = root => { const r = [root, ...recents().filter(x => x !== root)].slice(0, 12); try { fs.writeFileSync(LAST, JSON.stringify({ root, recent: r })); } catch { /* ignore */ } };
@@ -21,6 +22,7 @@ async function pick(kind = 'folder') {
   const r = process.platform === 'darwin' ? await exec('osascript', ['-e', `POSIX path of (choose ${file ? 'file' : 'folder'} with prompt "Select the ${file ? 'file' : 'project folder'} to scan")`], { timeout: 300000 })
     : process.platform === 'win32' ? await exec('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', WIN], { timeout: 300000 })
       : await exec('zenity', file ? ['--file-selection'] : ['--file-selection', '--directory'], { timeout: 300000 });
+  log.info(`picker(${kind}) ok=${r.ok} status=${r.status} out=${JSON.stringify(r.out.trim())} err=${JSON.stringify((r.err || '').trim().slice(0, 400))}`);
   const p = r.out.trim().replace(/(.)[\\/]+$/, '$1');
   if (!r.ok && !p) { if (/not found|ENOENT/i.test(r.err)) throw new Error(`No ${kind} picker available on this system — type the path instead.`); return null; }
   return p || null;
@@ -147,15 +149,23 @@ function start(root, port = 4317) {
       }
       const m = url.pathname.match(/^\/api\/finding\/(SEC-\d+)(?:\/(\w[\w-]*))?$/);
       if (m) { const [code, out] = await findingRoute(req.method, m[1], m[2], b, q); return send(code, out); }
+      if (url.pathname === '/api/log') { res.setHeader('content-disposition', 'attachment; filename="secscan-debug.log"'); return send(200, log.read(), 'text/plain'); }
       const h = routes[`${req.method} ${url.pathname}`];
       if (!h) return send(404, { error: 'not found' });
+      if (req.method === 'POST') log.info(`${req.method} ${url.pathname}`, JSON.stringify({ ...b, code: b.code ? `(${b.code.length} chars)` : undefined }));
       return send(200, await h(req.method === 'GET' ? q : b));
-    } catch (e) { return send(500, { error: e.message }); }
+    } catch (e) { log.error(`${req.method} ${url.pathname} failed:`, e); return send(500, { error: e.message }); }
   });
-  store.maintain(root); setInterval(() => { try { store.maintain(root); } catch { /* ignore */ } }, 3600 * 1000).unref();   // also prune hourly while running
+  try { store.maintain(root); } catch (e) { log.warn('startup history cleanup failed:', e); }
+  setInterval(() => { try { store.maintain(root); } catch { /* ignore */ } }, 3600 * 1000).unref();   // also prune hourly while running
   return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => resolve({ server, url: `http://localhost:${server.address().port}/`, token }));
+    server.once('error', e => { log.error('server error:', e); reject(e); });
+    server.listen(port, '127.0.0.1', () => {
+      const g = c => `${c}:${has(c)}`;
+      log.info(`=== start === node ${process.version} ${process.platform} ${os.release()} ${process.arch} | cwd ${process.cwd()} | root ${root} | home ${os.homedir()}`);
+      log.info('tools on PATH:', ['git', 'claude', 'code', 'semgrep', 'gitleaks', 'trivy', 'osv-scanner'].map(g).join(' '), '| ANTHROPIC_API_KEY set:', !!process.env.ANTHROPIC_API_KEY);
+      resolve({ server, url: `http://localhost:${server.address().port}/`, token, log: log.file });
+    });
   });
 }
 

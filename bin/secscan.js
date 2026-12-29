@@ -42,7 +42,10 @@ function table(scan) {
       const { start } = require('../src/server');
       const { lastProject } = require('../src/server');
       const r = await start(pos[0] ? root : lastProject() || root, +opt('port', 4317));
-      console.log(`Security Center → ${r.url}\nPick the project folder in the page (Choose Folder). Add .secscan/ to that project's .gitignore.`);
+      const log = require('../src/log');
+      process.on('uncaughtException', e => { log.error('uncaughtException:', e); console.error(e); });
+      process.on('unhandledRejection', e => { log.error('unhandledRejection:', e); console.error(e); });
+      console.log(`Security Center → ${r.url}\nPick the project folder in the page (Choose Folder). Add .secscan/ to that project's .gitignore.\nDebug log (send this file if something fails): ${r.log}`);
       if (!flag('no-open')) { try { require('child_process').spawn(process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open', process.platform === 'win32' ? ['/c', 'start', r.url] : [r.url], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); } catch { /* ignore */ } }
     } else if (cmd === 'scan') {
       const s = await engine.scan(root, { mode: flag('changed') ? 'changed' : 'full', gitHistory: flag('git-history'), ai: flag('ai'), external: !flag('no-external') });
