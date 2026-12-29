@@ -2,7 +2,9 @@
 // Security Orchestrator: detects the project, runs scanners, normalises/dedupes findings, reconciles with the store.
 const fs = require('fs'), path = require('path'), cp = require('child_process'), readline = require('readline');
 const { SEV, sha, norm, now } = require('./util');
-const { walk, reader, detectTech, git } = require('./walk');
+const { walk, walkAsync, reader, detectTech, git } = require('./walk');
+const tick = () => new Promise(r => setImmediate(r));   // let the server answer page/progress requests during a scan
+const CHUNK = 60;
 const scanners = require('./scanners');
 const { scanDeps, isDepFile } = require('./deps');
 const external = require('./external');
@@ -82,7 +84,7 @@ async function scan(root, opts = {}) {
   const mark = (k, s) => { const st = progress.steps.find(x => x.key === k); st.status = s; progress.current = LABELS[k]; const line = `[scan] ${LABELS[k]}: ${s}`; console.log(line); log.info(line); progress.pct = Math.round(progress.steps.filter(x => x.status === 'done' || x.status === 'failed').length / keys.length * 100); };
   try {
     const only = Array.isArray(opts.only) && opts.only.length ? opts.only : null;   // single file / pasted snippet
-    const all = only ? only.map(rel => { const abs = path.join(root, rel), st = fs.statSync(abs); return { rel, abs, size: st.size, mtime: st.mtimeMs, binary: false, skipText: false }; }) : walk(root, cfg);
+    const all = only ? only.map(rel => { const abs = path.join(root, rel), st = fs.statSync(abs); return { rel, abs, size: st.size, mtime: st.mtimeMs, binary: false, skipText: false }; }) : await walkAsync(root, cfg);
     const read = reader(), tech = detectTech(all), inGit = git.is(root);
     log.info(`files=${all.length} tech=${tech.join(',')} git=${inGit}`);
     let files = all, partial = only ? new Set(only) : null;
@@ -104,7 +106,13 @@ async function scan(root, opts = {}) {
           const p = ai.provider();
           if (!p) throw new Error('no AI provider available (install the claude CLI or set ANTHROPIC_API_KEY)');
           raw.push(...await ai.reviewFiles(root, files, read, p, warnings));
-        } else raw.push(...scanners.scanFiles([k], files, read, root, inGit));
+        } else {
+          for (let i = 0; i < files.length; i += CHUNK) {
+            raw.push(...scanners.scanFiles([k], files.slice(i, i + CHUNK), read, root, inGit));
+            progress.current = `${LABELS[k]} (${Math.min(i + CHUNK, files.length)}/${files.length} files)`;
+            await tick();
+          }
+        }
         ran.add(k); mark(k, 'done');
       } catch (e) { warnings.push(`${LABELS[k]} did not complete: ${e.message}`); log.error(`step ${k} failed:`, e); mark(k, 'failed'); }
     }
@@ -188,14 +196,20 @@ function baseline(root) {
   return db.baseline.length;
 }
 
+const staleCache = new Map();
 function summary(root) {
   const db = store.open(root), list = Object.values(db.findings), last = db.scans[db.scans.length - 1];
   const c = store.counts(list);
   let staleFile = null;
   let state = progress.state === 'scanning' && busy.has(root) ? 'Scanning' : !last ? 'Not Scanned' : progress.state === 'failed' && busy.size === 0 && progress.error ? 'Scan Failed' : 'Scan Completed';
   if (state === 'Scan Completed' && !last.only) {
-    const t = Date.parse(last.finishedAt), stale = walk(root, store.config(root)).find(f => f.mtime > t && !f.binary && !f.skipText);
-    if (stale) { state = 'Rescan Required'; staleFile = stale.rel; }
+    // walking a big project on every refresh blocks the server, so reuse the answer for 30 s
+    let c = staleCache.get(root);
+    if (!c || c.scan !== last.id || Date.now() - c.t > 30000) {
+      const t = Date.parse(last.finishedAt), s = walk(root, store.config(root)).find(f => f.mtime > t && !f.binary && !f.skipText);
+      c = { t: Date.now(), scan: last.id, rel: s ? s.rel : null }; staleCache.set(root, c);
+    }
+    if (c.rel) { state = 'Rescan Required'; staleFile = c.rel; }
   }
   return {
     staleFile, lastOnly: last ? last.only || null : null, project: path.basename(root).startsWith('.secscan-scratch') ? 'Pasted code' : path.basename(root), root, branch: git.branch(root), state, lastScan: last ? last.finishedAt : null, counts: c, score: store.score(c),

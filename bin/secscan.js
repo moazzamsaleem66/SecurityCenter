@@ -25,6 +25,7 @@ const HELP = `Security Center — Service Station Transformation
   secscan baseline [path]                  treat current open findings as the baseline
   secscan install-hook [path]              install git pre-commit secret check
   secscan install-claude [path]            copy .claude agents/skill/command into a project
+  secscan log                              print the debug log path and its last 150 lines
 `;
 
 function table(scan) {
@@ -47,6 +48,10 @@ function table(scan) {
       process.on('unhandledRejection', e => { log.error('unhandledRejection:', e); console.error(e); });
       console.log(`Security Center → ${r.url}\nPick the project folder in the page (Choose Folder). Add .secscan/ to that project's .gitignore.\nDebug log (send this file if something fails): ${r.log}`);
       if (!flag('no-open')) { try { require('child_process').spawn(process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open', process.platform === 'win32' ? ['/c', 'start', r.url] : [r.url], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); } catch { /* ignore */ } }
+    } else if (cmd === 'log') {
+      const log = require('../src/log');
+      console.log('Debug log file: ' + log.file + '\n');
+      console.log(log.read().split('\n').slice(-150).join('\n'));
     } else if (cmd === 'scan') {
       const s = await engine.scan(root, { mode: flag('changed') ? 'changed' : 'full', gitHistory: flag('git-history'), ai: flag('ai'), external: !flag('no-external') });
       table(s);
