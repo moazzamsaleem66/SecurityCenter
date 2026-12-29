@@ -20,7 +20,7 @@ function save(root, db) {
   if (!fs.existsSync(gi)) fs.writeFileSync(gi, '*\n');
   const f = path.join(dir(root), 'db.json'), tmp = f + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(db, null, 1));
-  fs.renameSync(tmp, f);
+  try { fs.renameSync(tmp, f); } catch { fs.copyFileSync(tmp, f); fs.rmSync(tmp, { force: true }); }   // Windows can refuse rename over an open/locked file
 }
 
 const counts = list => { const c = { critical: 0, high: 0, medium: 0, low: 0, info: 0 }; for (const f of list) if (ACTIVE.includes(f.status)) c[f.severity]++; return c; };

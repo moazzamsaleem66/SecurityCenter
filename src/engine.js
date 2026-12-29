@@ -69,7 +69,7 @@ function gitHistory(root, known) {
 async function scan(root, opts = {}) {
   if (busy.has(root)) throw new Error('A scan is already running');
   busy.add(root);
-  store.maintain(root);
+  try { store.maintain(root); } catch (e) { console.warn('[scan] history cleanup skipped:', e.message); }   // must never block or silently kill a scan
   const cfg = store.config(root), startedAt = now(), warnings = [], changedMode = opts.mode === 'changed';
   const keys = ['structure', 'code', 'secrets', 'deps', 'network', 'android', 'ios', 'flutter', 'config'];
   if (!changedMode && !opts.only && opts.external !== false && external.available().length) keys.push('external');
@@ -111,7 +111,7 @@ async function scan(root, opts = {}) {
     store.save(root, db);
     progress.state = 'completed'; progress.pct = 100;
     return scanRec;
-  } catch (e) { progress.state = 'failed'; progress.error = e.message; throw e; }
+  } catch (e) { progress.state = 'failed'; progress.error = e.message; console.error('[scan] failed:', e.stack || e.message); throw e; }
   finally { busy.delete(root); }
 }
 
