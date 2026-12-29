@@ -6,7 +6,7 @@ const engine = require('./engine'), store = require('./store'), ai = require('./
 const { maskLine } = require('./secrets');
 
 const os = require('os');
-const { exec } = require('./util');
+const { exec, shim } = require('./util');
 const LAST = path.join(os.homedir(), '.secscan-last.json');
 const recents = () => { try { return (JSON.parse(fs.readFileSync(LAST, 'utf8')).recent || []).filter(p => fs.existsSync(p)); } catch { return []; } };
 const remember = root => { const r = [root, ...recents().filter(x => x !== root)].slice(0, 12); try { fs.writeFileSync(LAST, JSON.stringify({ root, recent: r })); } catch { /* ignore */ } };
@@ -15,13 +15,18 @@ const lastProject = () => { try { const p = JSON.parse(fs.readFileSync(LAST, 'ut
 // native folder/file picker (macOS / Windows / Linux-zenity); resolves to a path or null if cancelled
 async function pick(kind = 'folder') {
   const file = kind === 'file';
+  // Windows: the dialog needs an STA thread and a top-most owner window, otherwise it opens behind the browser and looks "stuck"
+  const WIN = `[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $o=New-Object System.Windows.Forms.Form; $o.TopMost=$true; $o.ShowInTaskbar=$false; $o.Opacity=0; $o.StartPosition='CenterScreen'; $o.Show(); $o.Activate(); `
+    + (file ? '$d=New-Object System.Windows.Forms.OpenFileDialog; if($d.ShowDialog($o) -eq "OK"){$d.FileName}' : '$d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description="Select the project folder to scan"; if($d.ShowDialog($o) -eq "OK"){$d.SelectedPath}');
   const r = process.platform === 'darwin' ? await exec('osascript', ['-e', `POSIX path of (choose ${file ? 'file' : 'folder'} with prompt "Select the ${file ? 'file' : 'project folder'} to scan")`], { timeout: 300000 })
-    : process.platform === 'win32' ? await exec('powershell', ['-NoProfile', '-Command', file ? 'Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.OpenFileDialog; if($d.ShowDialog() -eq "OK"){$d.FileName}' : 'Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; if($d.ShowDialog() -eq "OK"){$d.SelectedPath}'], { timeout: 300000 })
+    : process.platform === 'win32' ? await exec('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', WIN], { timeout: 300000 })
       : await exec('zenity', file ? ['--file-selection'] : ['--file-selection', '--directory'], { timeout: 300000 });
-  const p = r.out.trim().replace(/\/$/, '');
+  const p = r.out.trim().replace(/(.)[\\/]+$/, '$1');
   if (!r.ok && !p) { if (/not found|ENOENT/i.test(r.err)) throw new Error(`No ${kind} picker available on this system — type the path instead.`); return null; }
   return p || null;
 }
+// typed/pasted paths: Windows "Copy as path" adds quotes; accept ~ with either slash
+const cleanPath = s => path.resolve(String(s).trim().replace(/^["']+|["']+$/g, '').replace(/^~(?=$|[\\/])/, os.homedir()));
 const SNIP = { dart: 'snippet.dart', kotlin: 'Snippet.kt', java: 'Snippet.java', swift: 'Snippet.swift', js: 'snippet.js', ts: 'snippet.ts', python: 'snippet.py', manifest: 'AndroidManifest.xml', gradle: 'build.gradle', gradlekts: 'build.gradle.kts', nsc: 'res/xml/network_security_config.xml', plist: 'Info.plist', pubspec: 'pubspec.yaml', rules: 'firestore.rules', docker: 'Dockerfile', props: 'app.properties' };
 
 function start(root, port = 4317) {
@@ -49,7 +54,7 @@ function start(root, port = 4317) {
     'GET /api/projects': () => recents().map(p => { const sc = store.open(p).scans.slice(-1)[0]; return { root: p, name: path.basename(p), current: p === root, last: sc ? { id: sc.id, at: sc.finishedAt, counts: sc.counts, total: sc.total, score: sc.score } : null }; }),
     'POST /api/scan-file': async b => {
       if (engine.progress.state === 'scanning') throw new Error('Wait for the running scan to finish');
-      const f = b.path ? path.resolve(String(b.path).replace(/^~(?=$|\/)/, os.homedir())) : await pick('file');
+      const f = b.path ? cleanPath(b.path) : await pick('file');
       if (!f) return { cancelled: true };
       if (!fs.existsSync(f) || !fs.statSync(f).isFile()) throw new Error('Not a file: ' + f);
       root = path.dirname(f); remember(root); invalidate();
@@ -70,7 +75,7 @@ function start(root, port = 4317) {
       return { root, file: rel };
     },
     'POST /api/project': async b => {
-      let p = b.path ? path.resolve(String(b.path).replace(/^~(?=$|\/)/, os.homedir())) : await pick('folder');
+      let p = b.path ? cleanPath(b.path) : await pick('folder');
       if (!p) return { cancelled: true, root };
       if (!fs.existsSync(p) || !fs.statSync(p).isDirectory()) throw new Error('Not a folder: ' + p);
       if (engine.progress.state === 'scanning') throw new Error('Wait for the running scan to finish');
@@ -107,7 +112,7 @@ function start(root, port = 4317) {
       const ed = process.env.SECSCAN_EDITOR || 'code';
       const abs = path.join(root, f.file);
       const args = ed === 'code' || ed === 'cursor' ? ['-g', `${abs}:${f.line || 1}`] : [abs];
-      try { cp.spawn(ed, args, { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); } catch { /* ignore */ }
+      try { const s = shim(ed, args); cp.spawn(s.cmd, s.args, { detached: true, stdio: 'ignore', shell: s.shell }).on('error', () => {}).unref(); } catch { /* ignore */ }
       return [200, { opened: abs, line: f.line }];
     }
     return [404, { error: 'Unknown action' }];

@@ -14,8 +14,14 @@ const run = (cmd, args = [], o = {}) => {
 const has = c => run(process.platform === 'win32' ? 'where' : 'which', [c]).ok;
 
 // async exec with timeout; never throws
+// Windows: npm-installed tools (claude, code, semgrep…) are .cmd shims that spawn() cannot run without a shell
+const win = process.platform === 'win32';
+const wq = a => /[\s"&|<>^()%!]/.test(a) ? `"${String(a).replace(/"/g, '""')}"` : String(a);
+const shim = (cmd, args) => win && !/\.exe$/i.test(cmd) ? { cmd, args: args.map(wq), shell: true } : { cmd, args, shell: false };
+
 const exec = (cmd, args, { cwd, input, timeout = 300000, shell = false } = {}) => new Promise(res => {
   let out = '', err = '', p;
+  if (!shell) ({ cmd, args, shell } = shim(cmd, args));
   try { p = cp.spawn(cmd, args, { cwd, shell }); } catch (e) { return res({ ok: false, out, err: String(e) }); }
   const t = setTimeout(() => p.kill('SIGKILL'), timeout);
   p.stdout.on('data', d => out += d);
@@ -26,4 +32,4 @@ const exec = (cmd, args, { cwd, input, timeout = 300000, shell = false } = {}) =
   p.stdin.end(input == null ? undefined : input);
 });
 
-module.exports = { SEV, sha, norm, down, now, run, has, exec };
+module.exports = { SEV, sha, norm, down, now, run, has, exec, shim };

@@ -34,7 +34,7 @@ function reader() {
     if (!f.binary && !f.skipText && f.size <= MAX_TEXT) {
       try {
         const b = fs.readFileSync(f.abs);
-        t = b.subarray(0, 4096).includes(0) ? null : b.toString('utf8');
+        t = b.subarray(0, 4096).includes(0) ? null : b.toString('utf8').replace(/\r\n/g, '\n');   // Windows CRLF files must match the same line-based rules
       } catch { /* unreadable */ }
     }
     cache.set(f.rel, t);

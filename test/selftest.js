@@ -191,6 +191,14 @@ w('build/generated.dart', `const k = "${STRIPE}";\n`);
   fs.rmSync(path.join(os.homedir(), '.secscan-scratch'), { recursive: true, force: true });
   srv.server.close();
 
+  // Windows line endings (CRLF) must be detected like LF
+  const crlf = fs.mkdtempSync(path.join(os.tmpdir(), 'secscan-crlf-'));
+  fs.mkdirSync(path.join(crlf, 'lib')); fs.writeFileSync(path.join(crlf, 'pubspec.yaml'), 'name: x\r\n');
+  fs.writeFileSync(path.join(crlf, 'lib', 'a.dart'), 'void f(HttpClient c){\r\n  c.badCertificateCallback = (a,b,c) => true;\r\n}\r\n');
+  await engine.scan(crlf, { external: false });
+  assert(Object.values(store.open(crlf).findings).some(f => f.ruleId === 'net-dart-bad-cert'), 'CRLF file scanned');
+  fs.rmSync(crlf, { recursive: true, force: true });
+
   fs.rmSync(root, { recursive: true, force: true });
   console.log(`selftest passed — ${all.length} findings on first scan, ${s1.total} active`);
 })().catch(e => { console.error('SELFTEST FAILED:', e.stack || e); console.error('project left at', root); process.exit(1); });

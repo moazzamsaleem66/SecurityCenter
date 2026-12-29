@@ -77,7 +77,8 @@ async function scan(root, opts = {}) {
   if (opts.ai) keys.push('ai');
   progress.state = 'scanning'; progress.error = null; progress.pct = 0; progress.current = '';
   progress.steps = keys.map(k => ({ key: k, label: LABELS[k], status: 'pending' }));
-  const mark = (k, s) => { const st = progress.steps.find(x => x.key === k); st.status = s; progress.current = LABELS[k]; progress.pct = Math.round(progress.steps.filter(x => x.status === 'done' || x.status === 'failed').length / keys.length * 100); };
+  console.log(`[scan] ${root}`);   // terminal trace so a stuck step is easy to spot
+  const mark = (k, s) => { const st = progress.steps.find(x => x.key === k); st.status = s; progress.current = LABELS[k]; console.log(`[scan] ${LABELS[k]}: ${s}`); progress.pct = Math.round(progress.steps.filter(x => x.status === 'done' || x.status === 'failed').length / keys.length * 100); };
   try {
     const only = Array.isArray(opts.only) && opts.only.length ? opts.only : null;   // single file / pasted snippet
     const all = only ? only.map(rel => { const abs = path.join(root, rel), st = fs.statSync(abs); return { rel, abs, size: st.size, mtime: st.mtimeMs, binary: false, skipText: false }; }) : walk(root, cfg);
